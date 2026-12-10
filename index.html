@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>ZKRAT! Elektro duel</title>
+<style>
+:root{--bg:#111627;--card:#1c2440;--txt:#f4f6ff;--mut:#9aa6cc;--a:#ffb020;--b:#38d5ff;--ok:#5ee08a;--bad:#ff5d6c}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;min-height:100vh;padding:10px;text-align:center;touch-action:manipulation}
+input,select{font:inherit;font-size:16px;background:#0d1120;color:var(--txt);border:1px solid #3a466f;border-radius:8px;padding:8px;min-width:0;-webkit-user-select:text;user-select:text}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 16px;background:#3a466f;color:var(--txt);cursor:pointer;touch-action:none}
+button.main{background:var(--ok);color:#06240f;font-size:1.3rem;padding:14px 34px}
+h1{font-size:clamp(1.8rem,6vw,3rem)} h2{margin:6px 0}
+.mut{color:var(--mut);font-size:.9rem}
+.card{background:var(--card);border-radius:14px;padding:12px;margin:10px auto;max-width:760px}
+.row{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:6px 0}
+.A{color:var(--a)} .B{color:var(--b)}
+#score{display:flex;justify-content:space-between;align-items:center;max-width:900px;margin:0 auto;font-weight:800;font-size:1.2rem;gap:6px}
+#score span{flex:1;overflow:hidden}
+.sides{display:flex;gap:10px;justify-content:center;max-width:1000px;margin:8px auto}
+.side{flex:1;min-width:0;border:3px solid var(--a);border-radius:14px;padding:6px;position:relative}
+.side:nth-child(2){border-color:var(--b)}
+.grid{display:grid;grid-template-columns:repeat(var(--w),1fr);gap:2px;max-width:420px;margin:auto}
+.tile{aspect-ratio:1;background:#222c4f;border-radius:5px;cursor:pointer;touch-action:none}
+.tile svg{width:100%;height:100%;display:block;pointer-events:none}
+.tile path{stroke:#6b769f;stroke-width:16;fill:none}
+.tile.on path{stroke:#ffe14d}
+.tile.cur{outline:3px solid #fff}
+.tile.zap{background:var(--bad)}
+.ends{display:flex;justify-content:space-between;max-width:420px;margin:auto;font-size:1.4rem}
+.big{font-size:clamp(2.5rem,12vw,6rem);font-weight:900}
+#msg{min-height:1.6em;font-weight:700;margin:4px}
+#overlay{position:fixed;inset:0;background:#0b0e1aee;display:none;align-items:center;justify-content:center;flex-direction:column;z-index:5;padding:16px;overflow:auto}
+.wires{width:100%;max-width:600px;display:block;margin:auto}
+.sw{flex:1;font-size:1.3rem;padding:14px 0}
+.swrow{display:flex;gap:4px;max-width:600px;margin:auto}
+.meter{height:36vh;max-height:320px;width:70px;margin:8px auto;background:#0d1120;border-radius:10px;position:relative;overflow:hidden}
+.meter i{position:absolute;bottom:0;left:0;right:0;height:0;background:linear-gradient(var(--bad),var(--a),var(--ok));background-size:100% 340px;background-position:bottom}
+.hold{width:100%;padding:26px 0;font-size:1.4rem}
+.meter u{position:absolute;left:0;right:0;height:4px;margin-bottom:-2px;background:#fff}
+.shake{animation:s .12s infinite} @keyframes s{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.menu{min-width:280px}
+@media (max-width:600px) and (orientation:portrait){.sides.pz{flex-direction:column}.pz .grid{max-width:250px}.pz .mut{font-size:.75rem}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="overlay"></div>
+<script>
+const $=s=>document.querySelector(s);
+const R=n=>Math.floor(Math.random()*n);
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=R(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let names=['Fáze','Nulák'], score=[0,0], game=0, live=false, timers=[], keyDown=null, keyUp=null, sound=true, ac=null;
+
+function beep(f,d=.1,type='square'){if(!sound)return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.value=.06;o.connect(g).connect(ac.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.stop(ac.currentTime+d)}catch(e){}}
+const later=(f,ms)=>{const t=setTimeout(f,ms);timers.push(t);return t};
+const every=(f,ms)=>{const t=setInterval(f,ms);timers.push(t);return t};
+function stop(){live=false;timers.forEach(t=>{clearTimeout(t);clearInterval(t)});timers=[];keyDown=keyUp=null}
+const msg=t=>{const m=$('#msg');if(m)m.innerHTML=t};
+addEventListener('keydown',e=>{if(!keyDown||e.target.tagName==='INPUT')return;e.preventDefault();if(!e.repeat)keyDown(e.code,e.key)});
+addEventListener('keyup',e=>{if(!keyUp||e.target.tagName==='INPUT')return;e.preventDefault();keyUp(e.code)});
+addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---------- menu ---------- */
+function lobby(){
+  stop();$('#overlay').style.display='none';
+  $('#app').innerHTML=`<h1>⚡ ZKRAT!</h1><p class="mut">Elektro duely pro dva. Zapoj žárovku má 3 zápasy, ostatní duely 5.</p>
+  <div class="card"><div class="row">
+    <input id="n0" maxlength="14" value="${esc(names[0])}" style="border-color:var(--a);width:40%"><b>vs.</b>
+    <input id="n1" maxlength="14" value="${esc(names[1])}" style="border-color:var(--b);width:40%"></div></div>
+  ${GAMES.map((g,i)=>`<div class="row"><button class="main menu" data-g="${i}">${g[0]}</button></div>`).join('')}
+  <div class="row"><button id="snd">${sound?'🔊 zvuk':'🔇 ticho'}</button></div>
+  <div class="card mut"><b>Ovládání</b> – prstem / myší, nebo na jedné klávesnici:<br>
+  🔌 <span class="A">W A S D + mezerník</span> · <span class="B">šipky + Enter</span><br>
+  🧶 <span class="A">Y X C V B</span> · <span class="B">Z U I O P</span><br>
+  🔥 <span class="A">mezerník</span> · <span class="B">Enter</span></div>`;
+  [0,1].forEach(i=>$('#n'+i).oninput=e=>names[i]=e.target.value);
+  document.querySelectorAll('.menu').forEach(b=>b.onclick=()=>{names=names.map((n,i)=>n.trim()||['Fáze','Nulák'][i]);game=+b.dataset.g;startDuel()});
+  $('#snd').onclick=e=>{sound=!sound;e.target.textContent=sound?'🔊 zvuk':'🔇 ticho'};
+}
+
+/* ---------- průběh duelu ---------- */
+const GAMES=[['🔌 Zapoj žárovku','Otáčej dílky a dostaň proud ze zásuvky do žárovky. Pozor, jiskra občas pootočí dílek tomu, kdo vede! Hrají se přesně 3 zápasy.',puzzle,3],
+ ['🧶 Sleduj drát','Který vypínač rozsvítí žárovku? Kdo dřív trefí, má bod. Chyba = 3 s tě to drží. Hraje se celkem 5 zápasů.',tangle,5],
+ ['🔥 Pojistka','Nahoře svítí hodnota pojistky. Za chvíli začne oběma stejně rychle růst napětí. Zastav co nejblíž (mezerník / Enter), ale nepřetáhni! Kdo přepálí, dává bod soupeři. Hraje se celkem 5 zápasů.',charge,5]];
+function startDuel(){score=[0,0];intro()}
+function overlay(html,btn,fn,menu){const o=$('#overlay');o.style.display='flex';o.innerHTML=html+`<div class="row"><button class="main" id="ob">${btn}</button>${menu?'<button id="om">Jiný duel</button>':''}</div>`;
+  $('#ob').onclick=()=>{o.style.display='none';fn()};if(menu)$('#om').onclick=lobby}
+function frame(){$('#app').innerHTML=`<div id="score"><span class="A">${esc(names[0])} <b id="t0">${'⚡'.repeat(score[0])}</b></span><button id="quit">✕</button><span class="B"><b id="t1">${'⚡'.repeat(score[1])}</b> ${esc(names[1])}</span></div>
+  <div class="mut">${GAMES[game][0]} · <span id="no">zápas 1 z ${GAMES[game][3]}</span></div><div id="msg"></div><div id="game"></div>`;$('#quit').onclick=lobby}
+function intro(){stop();frame();
+  overlay(`<h1>${GAMES[game][0]}</h1><p class="card">${GAMES[game][1]}</p>`,'Připraveni!',()=>countdown(GAMES[game][2]))}
+function countdown(play){const g=$('#game');let n=3;const tick=()=>{if(n){g.innerHTML=`<div class="big">${n}</div>`;beep(440);n--;later(tick,700)}else{beep(880,.3);play()}};tick()}
+// po každém bodu: true = odehrány všechny zápasy a duel končí
+function counted(pts,why){const n=GAMES[game][3],k=pts[0]+pts[1];
+  if(k<n){later(()=>$('#no').textContent=`zápas ${k+1} z ${n}`,2000);return false}
+  score=pts.slice();winDuel(pts[0]>pts[1]?0:1,why);return true}
+function winDuel(w,why){stop();beep(660,.15);later(()=>beep(990,.35),150);
+  const result=`<h2>${score[0]} : ${score[1]}</h2>`;
+  later(()=>overlay(`<div class="big">🏆</div><h1 class="${'AB'[w]}">${esc(names[w])} vyhrává!</h1><p>${why}</p>${result}`,'Odveta',startDuel,true),1300)}
+
+/* ---------- 1. duel: zapoj žárovku ---------- */
+const W=5,H=5,DX=[0,1,0,-1],DY=[-1,0,1,0]; // N E S W
+const rot=(m,k)=>{for(;k>0;k--)m=((m<<1)|(m>>3))&15;return m};
+function genBoard(){
+  const sy=R(H), ey=R(H);let path;
+  do{const seen=new Set();path=null;
+    const go=(x,y,p)=>{seen.add(x+','+y);p.push([x,y]);if(x==W-1&&y==ey){path=p.slice();return true}
+      for(const d of shuffle([0,1,2,3])){const a=x+DX[d],b=y+DY[d];if(a>=0&&b>=0&&a<W&&b<H&&!seen.has(a+','+b)&&go(a,b,p))return true}p.pop();return false};
+    go(0,sy,[])}while(path.length<8||path.length>15);
+  const m=Array.from({length:W*H},()=>[5,3,3,7,5][R(5)]);
+  const dir=(a,b)=>[0,1,2,3].find(d=>a[0]+DX[d]==b[0]&&a[1]+DY[d]==b[1]);
+  path.forEach((c,i)=>{const inn=i?dir(c,path[i-1]):3,out=i<path.length-1?dir(c,path[i+1]):1;m[c[1]*W+c[0]]=(1<<inn)|(1<<out)});
+  let s;do{s=m.map(v=>rot(v,R(4)))}while(flow(s,sy,ey).done);
+  return {s,sy,ey}}
+function flow(m,sy,ey){const on=new Set();let done=false;
+  if(m[sy*W]&8){const q=[sy*W];on.add(sy*W);while(q.length){const i=q.pop(),x=i%W,y=i/W|0;
+    for(let d=0;d<4;d++){if(!(m[i]>>d&1))continue;const a=x+DX[d],b=y+DY[d];
+      if(x==W-1&&y==ey&&d==1)done=true;
+      if(a<0||b<0||a>=W||b>=H)continue;const j=b*W+a;if(!on.has(j)&&m[j]>>((d+2)%4)&1){on.add(j);q.push(j)}}}}
+  return {on,done}}
+const tileSvg=m=>`<svg viewBox="0 0 100 100">${[0,1,2,3].filter(d=>m>>d&1).map(d=>`<path d="M50 50L${50+50*DX[d]} ${50+50*DY[d]}"/>`).join('')}<circle cx="50" cy="50" r="8" fill="#9aa6cc"/></svg>`;
+function puzzle(){
+  const b=genBoard(), P=[0,1].map(()=>({m:b.s.slice(),cur:b.sy*W}));
+  const col=y=>Array.from({length:H},(_,i)=>`<div style="height:20%">${i==y?'●':''}</div>`);
+  $('#game').innerHTML=`<div class="sides pz">${[0,1].map(p=>`<div class="side"><div class="mut">🔌 řada ${b.sy+1} → 💡 řada ${b.ey+1}</div>
+    <div style="display:flex;align-items:stretch;justify-content:center"><div style="display:grid;grid-template-rows:repeat(${H},1fr);align-items:center">${Array.from({length:H},(_,i)=>`<span>${i==b.sy?'🔌':'&nbsp;'}</span>`).join('')}</div>
+    <div style="flex:1;min-width:0;max-width:380px"><div class="grid" style="--w:${W}" id="g${p}">${P[p].m.map((_,i)=>`<div class="tile" data-p="${p}" data-i="${i}"></div>`).join('')}</div></div>
+    <div style="display:grid;grid-template-rows:repeat(${H},1fr);align-items:center">${Array.from({length:H},(_,i)=>`<span id="e${p}_${i}">${i==b.ey?'💡':'&nbsp;'}</span>`).join('')}</div></div></div>`).join('')}</div><div class="big" id="clock" style="font-size:1.6rem"></div>`;
+  const prog=p=>flow(P[p].m,b.sy,b.ey);
+  const draw=p=>{const f=prog(p);[...$('#g'+p).children].forEach((t,i)=>{t.innerHTML=tileSvg(P[p].m[i]);t.className='tile'+(f.on.has(i)?' on':'')+(i==P[p].cur?' cur':'')});
+    $('#e'+p+'_'+b.ey).style.filter=f.done?'drop-shadow(0 0 10px #ffe14d)':'grayscale(1)';return f};
+  const turn=(p,i)=>{if(!live)return;P[p].cur=i;P[p].m[i]=rot(P[p].m[i],1);beep(p?300:240,.04);if(draw(p).done)point(p,'Svítí! 💡')};
+  const point=(p,why)=>{stop();score[p]++;$('#t'+p).textContent='⚡'.repeat(score[p]);
+    if(counted(score,why))return;
+    beep(880,.25);msg(`${why} Bod: ${esc(names[p])}. Další deska…`);later(()=>{msg('');countdown(puzzle)},2500)};
+  draw(0);draw(1);live=true;
+  document.querySelectorAll('.tile').forEach(t=>t.onpointerdown=e=>{e.preventDefault();turn(+t.dataset.p,+t.dataset.i)});
+  const keys={KeyW:[0,0],KeyD:[0,1],KeyS:[0,2],KeyA:[0,3],ArrowUp:[1,0],ArrowRight:[1,1],ArrowDown:[1,2],ArrowLeft:[1,3]};
+  keyDown=c=>{if(c==='Space')turn(0,P[0].cur);else if(c==='Enter'||c==='NumpadEnter')turn(1,P[1].cur);else if(keys[c]){const [p,d]=keys[c],x=(P[p].cur%W+DX[d]+W)%W,y=((P[p].cur/W|0)+DY[d]+H)%H;P[p].cur=y*W+x;draw(p)}};
+  every(()=>{const a=prog(0).on.size,c=prog(1).on.size;if(a==c)return;const p=a>c?0:1,on=[...prog(p).on],i=on[R(on.length)];
+    P[p].m[i]=rot(P[p].m[i],1);draw(p);if(prog(p).done)return point(p,'Jiskra pomohla! Svítí 💡');$('#g'+p).children[i].classList.add('zap');beep(90,.3,'sawtooth');msg(`⚡ Jiskra! ${esc(names[p])} má pootočený dílek.`);later(()=>{draw(p);msg('')},900)},11000);
+  let left=90;$('#clock').textContent=left+' s';
+  every(()=>{$('#clock').textContent=--left+' s';if(left<=0){const a=prog(0).on.size,c=prog(1).on.size;point(a==c?R(2):a>c?0:1,a==c?'Čas! Nerozhodně, rozhodl los 🎲':'Čas! Proud je dál.')}},1000);
+}
+
+/* ---------- 2. duel: sleduj drát ---------- */
+function tangle(){
+  const LET=['YXCVB','ZUIOP'],N=5,L=3,pts=[0,0],X=i=>60+i*120,Y=l=>50+l*110;
+  $('#game').innerHTML=`<h2><span class="A" id="p0">0</span> : <span class="B" id="p1">0</span></h2><div id="board"></div>
+   <div class="sides">${[0,1].map(p=>`<div class="side"><div class="swrow">${[...Array(N)].map((_,i)=>`<button class="sw" data-p="${p}" data-i="${i}">${LET[p][i]}</button>`).join('')}</div></div>`).join('')}</div>
+   <p class="mut">Pět tlačítek každého hráče odpovídá koncům drátů 1–5 zleva.</p>`;
+  let good=-1,block=[0,0],open=false,paths;
+  const task=()=>{open=true;block=[0,0];msg('Kterým vypínačem rozsvítíš žárovku?');
+    let pos=[0,1,2,3,4];const rows=[pos.slice()];for(let l=1;l<=L;l++){do{pos=shuffle([0,1,2,3,4])}while(pos.filter((v,i)=>v==rows[l-1][i]).length>1);rows.push(pos)}
+    // rows[l][w] = sloupec drátu w v patře l
+    const wire=R(N),top=rows[0][wire];good=rows[L][wire];
+    paths=[...Array(N)].map((_,w)=>'M'+X(rows[0][w])+' '+Y(0)+rows.slice(1).map((r,l)=>`C${X(rows[l][w])} ${Y(l)+65} ${X(r[w])} ${Y(l+1)-65} ${X(r[w])} ${Y(l+1)}`).join(''));
+    $('#board').innerHTML=`<svg class="wires" viewBox="0 0 600 ${Y(L)+45}" style="max-height:48vh">${paths.map((d,w)=>`<path d="${d}" fill="none" stroke="#111627" stroke-width="13"/><path id="w${w}" d="${d}" fill="none" stroke="#b8c2e8" stroke-width="5"/>`).join('')}
+     <text x="${X(top)}" y="40" font-size="40" text-anchor="middle">💡</text>${[...Array(N)].map((_,i)=>`<text x="${X(i)}" y="${Y(L)+36}" font-size="32" font-weight="800" fill="#fff" text-anchor="middle">${i+1}</text>`).join('')}</svg>`;
+    paths.w=wire;
+    const t=later(()=>{if(open){reveal();msg('Čas! Nový drát…');later(task,1800)}},20000);task.t=t};
+  const reveal=()=>{open=false;clearTimeout(task.t);const e=$('#w'+paths.w);e.parentNode.insertBefore(e,e.parentNode.querySelector('text'));e.setAttribute('stroke','#ffe14d');e.setAttribute('stroke-width',8)};
+  const pick=(p,i)=>{if(!live||!open||Date.now()<block[p])return;
+    if(i===good){reveal();pts[p]++;$('#p'+p).textContent=pts[p];beep(880,.2);msg(`✅ ${esc(names[p])} trefil vypínač ${i+1}!`);
+      if(!counted(pts,'Všech 5 drátů prověřeno 👀'))later(task,2200)}
+    else{block[p]=Date.now()+3000;beep(80,.4,'sawtooth');const s=document.querySelectorAll('.side')[p];s.classList.add('shake');s.style.opacity=.35;msg(`💥 ${esc(names[p])} dostal ránu!`);
+      later(()=>s.classList.remove('shake'),400);later(()=>s.style.opacity=1,3000)}};
+  document.querySelectorAll('.sw').forEach(b=>b.onpointerdown=e=>{e.preventDefault();pick(+b.dataset.p,+b.dataset.i)});
+  keyDown=(c,k)=>LET.forEach((l,p)=>{const i=l.indexOf(String(k).toUpperCase());if(String(k).length==1&&i>=0)pick(p,i)});
+  live=true;task();
+}
+
+/* ---------- 3. duel: pojistka ---------- */
+function charge(){
+  const MAX=500,pts=[0,0];let st,target,rate,t0,loop;
+  $('#game').innerHTML=`<div class="mut">Pojistka je na</div><div class="big" id="cil"></div><h2><span class="A" id="p0">0</span> : <span class="B" id="p1">0</span></h2><div class="sides">${[0,1].map(p=>`<div class="side"><div class="big" id="v${p}" style="font-size:2.4rem">0 V</div><div class="meter"><i id="m${p}"></i><u id="c${p}"></u></div><button class="hold" id="h${p}">STOP ${p?'(Enter)':'(mezerník)'}</button></div>`).join('')}</div>`;
+  const show=p=>{$('#v'+p).textContent=st[p].v+' V';$('#m'+p).style.height=st[p].v/MAX*100+'%'};
+  const volt=()=>Math.min(MAX,Math.max(0,Math.floor((performance.now()-t0)/1000*rate)));
+  const reset=()=>{target=120+R(301);rate=90+R(81);t0=null;st=[0,1].map(()=>({v:0,done:false}));
+    $('#cil').textContent=target+' V';[0,1].forEach(p=>{show(p);$('#c'+p).style.bottom=target/MAX*100+'%'});
+    msg('Připravte se…');
+    later(()=>{t0=performance.now();msg('⚡ Nabíjí se!');beep(880,.15);
+      loop=every(()=>{const v=volt();if(v>target)return blow(v);
+        st.forEach((s,p)=>{if(!s.done){s.v=v;show(p)}})},16)},1000+R(2001))};
+  const end=(w,t)=>{clearInterval(loop);t0=null;
+    if(w<0){msg(t);later(reset,3000);return}
+    pts[w]++;$('#p'+w).textContent=pts[w];t+=` Bod: ${esc(names[w])}!`;msg(t);
+    if(!counted(pts,t))later(reset,3500)};
+  // napětí přelezlo pojistku: kdo ještě nezastavil, shořel
+  const blow=v=>{const burnt=[0,1].filter(p=>!st[p].done);burnt.forEach(p=>{st[p].done=true;show(p);$('#v'+p).textContent='💥';$('#m'+p).style.height=Math.min(v,MAX)/MAX*100+'%'});
+    beep(60,.6,'sawtooth');
+    if(burnt.length==2)end(-1,'💥 Shořeli oba! Ještě jednou.');else end(1-burnt[0],`💥 ${esc(names[burnt[0]])} to přepálil!`)};
+  const judge=()=>{const [a,b]=st.map(s=>s.v);
+    if(a===b)end(-1,'Nerozhodně, ještě jednou.');else end(a>b?0:1,`Vedle o ${target-a} V × ${target-b} V.`)};
+  const press=p=>{const s=st[p];if(!live||t0===null||s.done)return;const v=volt();if(v>target)return blow(v);s.v=v;s.done=true;show(p);beep(p?520:420,.1);if(st.every(x=>x.done))judge()};
+  [0,1].forEach(p=>$('#h'+p).onpointerdown=e=>{e.preventDefault();press(p)});
+  keyDown=c=>{if(c==='Space')press(0);else if(c==='Enter'||c==='NumpadEnter')press(1)};
+  live=true;reset();
+}
+lobby();
+</script>
+</body>
+</html>
